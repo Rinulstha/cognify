@@ -3,13 +3,15 @@ import Flashcard from '../models/Flashcard.js';
 import Quiz from '../models/Quiz.js';
 import { extractTextFromPDF } from '../utils/pdfParser.js';
 import { chunkText } from '../utils/textChunker.js';
-import fs from 'fs/promises';
 import mongoose from 'mongoose';
+import crypto from 'crypto';
+import { deletePdfAsset, uploadPdfBuffer } from '../config/cloudinary.js';
 
 // @desc    Upload PDF document
 // @route   POST /api/documents/upload
 // @access  Private
 export const uploadDocument = async (req, res, next) => {
+  let cloudinaryAsset;
   try {
     if (!req.file) {
   return res.status(400).json({
@@ -22,8 +24,6 @@ export const uploadDocument = async (req, res, next) => {
 const { title } = req.body;
 
 if (!title) {
-  // Delete uploaded file if no title provided
-  await fs.unlink(req.file.path);
   return res.status(400).json({
     success: false,
     error: 'Please provide a document title',
@@ -31,22 +31,31 @@ if (!title) {
   });
 }
 
-// Construct the URL for the uploaded file
-const baseUrl = `http://localhost:${process.env.PORT || 8000}`;
-const fileUrl = `${baseUrl}/uploads/documents/${req.file.filename}`;
+if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
+  return res.status(500).json({
+    success: false,
+    error: 'PDF storage is not configured on the server',
+    statusCode: 500,
+  });
+}
+
+const cloudinaryPublicId = `document-${req.user._id}-${crypto.randomUUID()}`;
+cloudinaryAsset = await uploadPdfBuffer(req.file.buffer, cloudinaryPublicId);
 
 // Create document record
 const document = await Document.create({
   userId: req.user._id,
   title,
   fileName: req.file.originalname,
-  filePath: fileUrl, // Store the URL instead of the local path
+  filePath: cloudinaryAsset.secure_url,
+  cloudinaryPublicId: cloudinaryAsset.public_id,
+  cloudinaryResourceType: cloudinaryAsset.resource_type,
   fileSize: req.file.size,
   status: 'processing'
 });
 
 // Process PDF in background (in production, use a queue like Bull)
-processPDF(document._id, req.file.path).catch(err => {
+processPDF(document._id, req.file.buffer).catch(err => {
   console.error('PDF processing error:', err);
 });
 
@@ -56,18 +65,20 @@ res.status(201).json({
   message: 'Document uploaded successfully. Processing in progress...'
 });
   } catch (error) {
-    // Clean up file on error
-    if (req.file) {
-      await fs.unlink(req.file.path).catch(() => {});
+    // Avoid leaving an unreferenced Cloudinary asset if the database write fails.
+    if (cloudinaryAsset?.public_id) {
+      await deletePdfAsset(cloudinaryAsset.public_id).catch((cleanupError) => {
+        console.error('Cloudinary cleanup error:', cleanupError);
+      });
     }
     next(error);
   }
 };
 
 // helper function to process pdf
-const processPDF = async (documentId, filePath) => {
+const processPDF = async (documentId, fileBuffer) => {
    try {
-  const { text } = await extractTextFromPDF(filePath);
+  const { text } = await extractTextFromPDF(fileBuffer);
 
   // Create chunks
   const chunks = chunkText(text, 500, 50);
@@ -200,8 +211,10 @@ if (!document) {
     statusCode: 404
   });
 }
-// Delete file from filesystem
-await fs.unlink(document.filePath).catch(() => {});
+// Delete the Cloudinary asset when available (older local records have no public ID).
+if (document.cloudinaryPublicId) {
+  await deletePdfAsset(document.cloudinaryPublicId, document.cloudinaryResourceType);
+}
 
 // Delete document
 await document.deleteOne();
@@ -215,4 +228,3 @@ res.status(200).json({
   }
 };
 
- 

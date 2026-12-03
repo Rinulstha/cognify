@@ -3,12 +3,17 @@ import { GoogleGenAI } from "@google/genai";
 
 dotenv.config();
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-console.log("API KEY:", process.env.GEMINI_API_KEY);
-if (!process.env.GEMINI_API_KEY) {
-  console.error('FATAL ERROR: GEMINI_API_KEY is not set in the environment variables.');
-  process.exit(1);
-}
+let ai;
+const getAI = () => {
+  if (!process.env.GEMINI_API_KEY) {
+    const error = new Error('AI service is not configured. Set GEMINI_API_KEY on the backend.');
+    error.statusCode = 503;
+    throw error;
+  }
+
+  if (!ai) ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  return ai;
+};
 
 /**
  * Generate flashcards from text
@@ -29,7 +34,7 @@ Text:
 ${text.substring(0, 15000)}`;
 
   try {
-    const response = await ai.models.generateContent({
+    const response = await getAI().models.generateContent({
       model: "gemini-2.5-flash-lite",
       contents: prompt,
     });
@@ -93,7 +98,7 @@ Text:
 ${text.substring(0, 15000)}`;
 
   try {
-    const response = await ai.models.generateContent({
+    const response = await getAI().models.generateContent({
       model: "gemini-2.5-flash-lite",
       contents: prompt,
     });
@@ -156,7 +161,7 @@ Keep the summary clear and structured.
   ${text.substring(0, 20000)}`;
 
   try {
-    const response = await ai.models.generateContent({
+    const response = await getAI().models.generateContent({
       model: "gemini-2.5-flash-lite",
       contents: prompt,
     });
@@ -201,18 +206,17 @@ ${question}
 Answer:
 `;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+    const response = await getAI().models.generateContent({
+      model: "gemini-3.5-flash-lite",
       contents: prompt,
     });
-
-    console.log("Gemini Response:", response);
 
     return response.text || "I couldn't find an answer in the document.";
   } catch (error) {
     console.error("Gemini Chat Error:", error);
-
-    return "Error generating response. Please try again.";
+    const chatError = new Error('The AI service could not generate a reply. Check the backend Gemini API configuration.');
+    chatError.statusCode = error.statusCode || 502;
+    throw chatError;
   }
 };
 /**
@@ -230,7 +234,7 @@ export const explainConcept = async (concept, context) => {
   ${context.substring(0, 10000)}`;
 
   try {
-  const response = await ai.models.generateContent({
+  const response = await getAI().models.generateContent({
     model: "gemini-2.5-flash-lite",
     contents: prompt,
   });

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Send, MessageSquare, Sparkles } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import aiService from '../../services/aiService';
-import { useAuth } from '../../context/AuthContext';
 import Spinner from '../common/Spinner';
 import MarkdownRenderer from '../common/MarkdownRenderer';
 
@@ -10,7 +9,6 @@ import MarkdownRenderer from '../common/MarkdownRenderer';
 
 function ChatInterface() {
       const { id: documentId } = useParams();
-const { user } = useAuth();
 const [history, setHistory] = useState([]);
 const [message, setMessage] = useState('');
 const [loading, setLoading] = useState(false);
@@ -60,8 +58,8 @@ const handleSendMessage = async (e) => {
     const response = await aiService.chat(documentId, userMessage.content);
 
     // ✅ SAFE extraction
-    const answer = response?.data?.data?.answer || "No response from AI";
-    const relevantChunks = response?.data?.data?.relevantChunks || [];
+    const answer = response?.data?.answer || "No response from AI";
+    const relevantChunks = response?.data?.relevantChunks || [];
 
     const assistantMessage = {
       role: 'assistant',
@@ -77,7 +75,7 @@ const handleSendMessage = async (e) => {
 
     const errorMessage = {
       role: 'assistant',
-      content: 'Sorry, I encountered an error. Please try again.',
+      content: error?.error || error?.message || 'Sorry, I encountered an error. Please try again.',
       timestamp: new Date()
     };
 
